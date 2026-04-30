@@ -17,18 +17,43 @@ class CredentialsManager {
     fs.writeFileSync(CREDENTIALS_FILE, JSON.stringify(credentials, null, 2), { mode: 0o600 });
   }
 
+  /**
+   * Load credentials, returning null if expired or missing.
+   * Will still return credentials with an expired access_token if
+   * a refresh_token is present (so the caller can attempt refresh).
+   */
   static load() {
     try {
       if (fs.existsSync(CREDENTIALS_FILE)) {
         const content = fs.readFileSync(CREDENTIALS_FILE, 'utf-8');
         const credentials = JSON.parse(content);
 
-        // Check if access token is expired
+        // If we have a refresh token, always return — the API interceptor will handle refresh
+        if (credentials.refresh_token) {
+          return credentials;
+        }
+
+        // No refresh token + expired access token = not logged in
         if (credentials.access_token_expires_at && new Date(credentials.access_token_expires_at) < new Date()) {
-          return null; // Token expired, need to refresh
+          return null;
         }
 
         return credentials;
+      }
+    } catch (error) {
+      console.error('Error loading credentials:', error.message);
+    }
+    return null;
+  }
+
+  /**
+   * Load raw credentials without expiry checks (for refresh logic).
+   */
+  static loadRaw() {
+    try {
+      if (fs.existsSync(CREDENTIALS_FILE)) {
+        const content = fs.readFileSync(CREDENTIALS_FILE, 'utf-8');
+        return JSON.parse(content);
       }
     } catch (error) {
       console.error('Error loading credentials:', error.message);

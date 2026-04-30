@@ -6,30 +6,33 @@ const ApiClient = require('../services/api');
 const { formatSuccess, formatError, formatProfile, displayTable } = require('../utils/format');
 
 async function ensureAuthenticated() {
-  let credentials = CredentialsManager.load();
-  
+  const credentials = CredentialsManager.load();
+
   if (!credentials) {
     throw new Error('Not logged in. Run "insighta login" first.');
   }
 
-  // Check if token needs refresh
-  if (credentials.access_token_expires_at && new Date(credentials.access_token_expires_at) < new Date()) {
-    console.log('Access token expired, refreshing...');
-    const apiClient = new ApiClient();
-    
-    try {
-      const response = await apiClient.refreshToken(credentials.refresh_token);
-      credentials.access_token = response.access_token;
-      credentials.refresh_token = response.refresh_token;
-      credentials.access_token_expires_at = new Date(Date.now() + 3 * 60 * 1000).toISOString();
-      credentials.refresh_token_expires_at = new Date(Date.now() + 5 * 60 * 1000).toISOString();
-      CredentialsManager.save(credentials);
-    } catch (error) {
-      throw new Error('Token refresh failed. Please run "insighta login" again.');
-    }
-  }
-
   return credentials;
+}
+
+/**
+ * Extract pagination info from both old and new response shapes.
+ */
+function extractPagination(response) {
+  const pagination = response.meta?.pagination;
+  if (pagination) {
+    return {
+      page: pagination.page,
+      totalPages: pagination.total_pages,
+      total: pagination.total,
+    };
+  }
+  // Legacy fallback
+  return {
+    page: response.page || 1,
+    totalPages: response.total_pages || 1,
+    total: response.total || 0,
+  };
 }
 
 async function list(filters) {
@@ -46,10 +49,10 @@ async function list(filters) {
     if (filters.country) params.country_id = filters.country;
     if (filters.minAge) params.min_age = filters.minAge;
     if (filters.maxAge) params.max_age = filters.maxAge;
-    params.sort_by = filters.sortBy;
-    params.order = filters.order;
-    params.page = filters.page;
-    params.limit = filters.limit;
+    params.sort_by = filters.sortBy || 'created_at';
+    params.order = filters.order || 'desc';
+    params.page = filters.page || 1;
+    params.limit = filters.limit || 10;
 
     const response = await apiClient.listProfiles(params);
     spinner.stop();
@@ -59,13 +62,15 @@ async function list(filters) {
       return;
     }
 
-    const rows = response.data.map(p => formatProfile(p));
-    displayTable(`Profiles (Page ${response.page} of ${response.total_pages})`, 
+    const { page, totalPages, total } = extractPagination(response);
+    const rows = response.data.map((p) => formatProfile(p));
+    displayTable(
+      `Profiles (Page ${page} of ${totalPages})`,
       ['ID', 'Name', 'Gender', 'Gender %', 'Age', 'Age Group', 'Country', 'Country Name', 'Country %'],
       rows
     );
 
-    console.log(`Total: ${response.total} | Page: ${response.page}/${response.total_pages}`);
+    console.log(`Total: ${total} | Page: ${page}/${totalPages}`);
   } catch (error) {
     console.error(formatError(error.message));
     process.exit(1);
@@ -90,12 +95,12 @@ async function get(id) {
 
     const profile = response.data;
     console.log(`\n${formatSuccess('Profile Found')}\n`);
-    console.log(`ID: ${profile.id}`);
-    console.log(`Name: ${profile.name}`);
-    console.log(`Gender: ${profile.gender || 'N/A'} (${(profile.gender_probability * 100).toFixed(1)}%)`);
-    console.log(`Age: ${profile.age || 'N/A'} (${profile.age_group || 'N/A'})`);
-    console.log(`Country: ${profile.country_name || 'N/A'} (${profile.country_id || 'N/A'}) (${(profile.country_probability * 100).toFixed(1)}%)`);
-    console.log(`Created: ${profile.created_at}\n`);
+    console.log(`  ID:      ${profile.id}`);
+    console.log(`  Name:    ${profile.name}`);
+    console.log(`  Gender:  ${profile.gender || 'N/A'} (${(profile.gender_probability * 100).toFixed(1)}%)`);
+    console.log(`  Age:     ${profile.age || 'N/A'} (${profile.age_group || 'N/A'})`);
+    console.log(`  Country: ${profile.country_name || 'N/A'} (${profile.country_id || 'N/A'}) (${(profile.country_probability * 100).toFixed(1)}%)`);
+    console.log(`  Created: ${profile.created_at}\n`);
   } catch (error) {
     console.error(formatError(error.message));
     process.exit(1);
@@ -110,7 +115,7 @@ async function search(query, filters) {
     const apiClient = new ApiClient();
     apiClient.setAccessToken(credentials.access_token);
 
-    const response = await apiClient.searchProfiles(query, filters.page, filters.limit);
+    const response = await apiClient.searchProfiles(query, filters.page || 1, filters.limit || 10);
     spinner.stop();
 
     if (response.status !== 'success') {
@@ -118,13 +123,15 @@ async function search(query, filters) {
       return;
     }
 
-    const rows = response.data.map(p => formatProfile(p));
-    displayTable(`Search Results (Page ${response.page} of ${response.total_pages})`, 
+    const { page, totalPages, total } = extractPagination(response);
+    const rows = response.data.map((p) => formatProfile(p));
+    displayTable(
+      `Search Results (Page ${page} of ${totalPages})`,
       ['ID', 'Name', 'Gender', 'Gender %', 'Age', 'Age Group', 'Country', 'Country Name', 'Country %'],
       rows
     );
 
-    console.log(`Total: ${response.total} | Page: ${response.page}/${response.total_pages}`);
+    console.log(`Total: ${total} | Page: ${page}/${totalPages}`);
   } catch (error) {
     console.error(formatError(error.message));
     process.exit(1);
@@ -153,9 +160,13 @@ async function create(options) {
     }
 
     console.log(formatSuccess(`Profile created successfully`));
-    console.log(`ID: ${response.data.id}`);
+    console.log(`  ID: ${response.data.id}`);
   } catch (error) {
-    console.error(formatError(error.message));
+    if (error.message.includes('403') || error.message.includes('Access denied')) {
+      console.error(formatError('Access denied. Only admins can create profiles.'));
+    } else {
+      console.error(formatError(error.message));
+    }
     process.exit(1);
   }
 }
@@ -169,7 +180,7 @@ async function exportProfiles(filters) {
     apiClient.setAccessToken(credentials.access_token);
 
     const params = {
-      format: filters.format || 'csv'
+      format: filters.format || 'csv',
     };
     if (filters.gender) params.gender = filters.gender;
     if (filters.ageGroup) params.age_group = filters.ageGroup;
@@ -182,7 +193,7 @@ async function exportProfiles(filters) {
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = path.join(process.cwd(), `profiles_${timestamp}.csv`);
-    
+
     fs.writeFileSync(filename, response.data);
     console.log(formatSuccess(`Export complete: ${filename}`));
   } catch (error) {
@@ -196,5 +207,5 @@ module.exports = {
   get,
   search,
   create,
-  export: exportProfiles
+  export: exportProfiles,
 };

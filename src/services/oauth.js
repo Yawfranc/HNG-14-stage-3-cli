@@ -1,32 +1,60 @@
 const http = require('http');
 const url = require('url');
+const crypto = require('crypto');
 const chalk = require('chalk');
 
 class OAuthHandler {
-  static async startCallbackServer(port = 3000) {
+  /**
+   * Generate PKCE code_verifier and code_challenge (S256).
+   */
+  static generatePKCE() {
+    const codeVerifier = crypto.randomBytes(32)
+      .toString('base64url')
+      .slice(0, 64);
+
+    const hash = crypto.createHash('sha256').update(codeVerifier).digest();
+    const codeChallenge = hash
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+    return { codeVerifier, codeChallenge };
+  }
+
+  /**
+   * Start a temporary local HTTP server to capture the OAuth callback.
+   * Returns a promise that resolves with { code } when the redirect arrives.
+   */
+  static startCallbackServer(port = 8080) {
     return new Promise((resolve, reject) => {
       const server = http.createServer((req, res) => {
         const parsedUrl = url.parse(req.url, true);
 
         if (parsedUrl.pathname === '/callback') {
-          const { code, state } = parsedUrl.query;
+          const { code } = parsedUrl.query;
 
-          if (!code || !state) {
+          if (!code) {
             res.writeHead(400, { 'Content-Type': 'text/html' });
             res.end(
-              '<h1>Error: Missing authorization code or state</h1><p>Please try logging in again.</p>'
+              '<html><body style="font-family:sans-serif;text-align:center;padding:3rem">' +
+              '<h1 style="color:#f87171">❌ Login Failed</h1>' +
+              '<p>Missing authorization code. Please try again.</p></body></html>'
             );
-            reject(new Error('Missing code or state parameter'));
+            server.close();
+            reject(new Error('Missing authorization code'));
             return;
           }
 
           res.writeHead(200, { 'Content-Type': 'text/html' });
           res.end(
-            `<h1>✓ Login successful!</h1><p>You can close this window and return to your terminal.</p>`
+            '<html><body style="font-family:sans-serif;text-align:center;padding:3rem;background:#0a0e1a;color:#f1f5f9">' +
+            '<h1 style="color:#34d399">✓ Login Successful!</h1>' +
+            '<p style="color:#94a3b8">You can close this window and return to your terminal.</p></body></html>'
           );
 
           server.close();
-          resolve({ code, state });
+          resolve({ code });
         } else {
           res.writeHead(404);
           res.end('Not Found');
@@ -34,17 +62,22 @@ class OAuthHandler {
       });
 
       server.listen(port, () => {
-        console.log(chalk.gray(`Callback server listening on http://localhost:${port}`));
+        console.log(chalk.gray(`  Callback server listening on http://localhost:${port}`));
       });
 
       server.on('error', (error) => {
-        reject(error);
+        if (error.code === 'EADDRINUSE') {
+          reject(new Error(`Port ${port} is already in use. Close the other process or try again.`));
+        } else {
+          reject(error);
+        }
       });
 
+      // 5-minute timeout
       setTimeout(() => {
         server.close();
-        reject(new Error('OAuth callback timeout - please try again'));
-      }, 300000); // 5 minute timeout
+        reject(new Error('OAuth callback timeout (5 minutes). Please try again.'));
+      }, 300000);
     });
   }
 }

@@ -3,37 +3,43 @@ const ora = require('ora');
 const CredentialsManager = require('../services/credentials');
 const ApiClient = require('../services/api');
 const OAuthHandler = require('../services/oauth');
-const { formatSuccess, formatError } = require('../utils/format');
+const { formatSuccess, formatError, formatWarning } = require('../utils/format');
 
 async function login() {
   try {
     // Check if already logged in
     const existing = CredentialsManager.load();
-    if (existing) {
-      console.log(formatWarning('Already logged in as @' + existing.user.username));
-      console.log('Run "insighta logout" to log out.');
+    if (existing && existing.access_token) {
+      console.log(formatWarning('Already logged in as @' + (existing.user?.username || 'unknown')));
+      console.log('Run "insighta logout" to log out first.');
       return;
     }
 
     const spinner = ora('Starting login process...').start();
     const apiClient = new ApiClient();
 
-    // Start callback server
+    // Generate PKCE credentials
+    spinner.text = 'Generating PKCE credentials...';
+    const { codeVerifier, codeChallenge } = OAuthHandler.generatePKCE();
+
+    // Start callback server on port 8080
     spinner.text = 'Starting callback server...';
-    const callbackServer = await OAuthHandler.startCallbackServer(3000);
+    const callbackPromise = OAuthHandler.startCallbackServer(8080);
 
-    // Open GitHub OAuth URL
-    spinner.text = 'Opening GitHub login page...';
-    const authUrl = await apiClient.getGithubAuthUrl('http://localhost:3000/callback');
-    
+    // Build the GitHub OAuth URL with PKCE
+    const authUrl = apiClient.getGithubAuthUrl('http://localhost:8080/callback', codeChallenge);
+
+    // Open browser
+    spinner.text = 'Opening GitHub login in your browser...';
     await open(authUrl);
-    spinner.text = 'Waiting for GitHub authentication...';
+    spinner.text = 'Waiting for GitHub authentication (check your browser)...';
 
-    // The Promise resolution happens when callback is received
-    const { code, state } = callbackServer;
+    // Wait for the callback
+    const { code } = await callbackPromise;
 
-    spinner.text = 'Exchanging code for tokens...';
-    const response = await apiClient.handleCallbackCode(code, state);
+    // Exchange authorization code + code_verifier for tokens
+    spinner.text = 'Exchanging authorization code for tokens...';
+    const response = await apiClient.exchangeToken(code, codeVerifier);
 
     if (response.status !== 'success') {
       spinner.fail('Authentication failed');
@@ -46,14 +52,14 @@ async function login() {
       access_token: response.access_token,
       refresh_token: response.refresh_token,
       user: response.user,
-      access_token_expires_at: new Date(Date.now() + 3 * 60 * 1000).toISOString(), // 3 minutes
-      refresh_token_expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString() // 5 minutes
+      access_token_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      refresh_token_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     });
 
     spinner.succeed(formatSuccess('Logged in as @' + response.user.username));
-    console.log(`\nUser ID: ${response.user.id}`);
-    console.log(`Email: ${response.user.email}`);
-    console.log(`Role: ${response.user.role}`);
+    console.log(`\n  User ID: ${response.user.id}`);
+    console.log(`  Email:   ${response.user.email}`);
+    console.log(`  Role:    ${response.user.role}\n`);
   } catch (error) {
     console.error(formatError(error.message));
     process.exit(1);
@@ -61,5 +67,3 @@ async function login() {
 }
 
 module.exports = login;
-
-const { formatWarning } = require('../utils/format');

@@ -1,4 +1,5 @@
 const axios = require('axios');
+const CredentialsManager = require('./credentials');
 
 class ApiClient {
   constructor(baseURL = process.env.INSIGHTA_API_URL || 'http://localhost:8000') {
@@ -6,9 +7,49 @@ class ApiClient {
     this.client = axios.create({
       baseURL: this.baseURL,
       headers: {
-        'Content-Type': 'application/json'
-      }
+        'Content-Type': 'application/json',
+      },
     });
+
+    // Auto-refresh interceptor
+    this.client.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config;
+        if (error.response?.status === 401 && !originalRequest._retry) {
+          originalRequest._retry = true;
+
+          try {
+            const credentials = CredentialsManager.loadRaw();
+            if (!credentials?.refresh_token) {
+              throw new Error('No refresh token');
+            }
+
+            const response = await axios.post(`${this.baseURL}/auth/refresh`, {
+              refresh_token: credentials.refresh_token,
+            }, {
+              headers: { 'Content-Type': 'application/json' },
+            });
+
+            const { access_token, refresh_token } = response.data;
+
+            // Update stored credentials
+            credentials.access_token = access_token;
+            credentials.refresh_token = refresh_token;
+            credentials.access_token_expires_at = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+            CredentialsManager.save(credentials);
+
+            // Retry with new token
+            this.setAccessToken(access_token);
+            originalRequest.headers.Authorization = `Bearer ${access_token}`;
+            return this.client(originalRequest);
+          } catch (refreshError) {
+            throw new Error('Session expired. Please run "insighta login" again.');
+          }
+        }
+        throw error;
+      }
+    );
   }
 
   setAccessToken(token) {
@@ -25,7 +66,7 @@ class ApiClient {
         method,
         url: endpoint,
         data,
-        ...config
+        ...config,
       });
       return response.data;
     } catch (error) {
@@ -37,13 +78,21 @@ class ApiClient {
   }
 
   // Auth endpoints
-  async getGithubAuthUrl(redirectUri = '') {
-    return `${this.baseURL}/auth/github${redirectUri ? '?redirect_uri=' + encodeURIComponent(redirectUri) : ''}`;
+  getGithubAuthUrl(redirectUri = '', codeChallenge = '') {
+    let url = `${this.baseURL}/auth/github`;
+    const params = [];
+    if (redirectUri) params.push(`redirect_uri=${encodeURIComponent(redirectUri)}`);
+    if (codeChallenge) params.push(`codeChallenge=${encodeURIComponent(codeChallenge)}`);
+    if (params.length > 0) url += '?' + params.join('&');
+    return url;
   }
 
-  async handleCallbackCode(code, state) {
-    return this.request('GET', '/auth/github/callback', null, {
-      params: { code, state }
+  async exchangeToken(code, codeVerifier) {
+    return this.request('POST', '/auth/token', {
+      code,
+      code_verifier: codeVerifier,
+    }, {
+      headers: { 'X-API-Version': '1' },
     });
   }
 
@@ -52,13 +101,15 @@ class ApiClient {
   }
 
   async logout(refreshToken) {
-    return this.request('POST', '/auth/logout', { refresh_token: refreshToken });
+    return this.request('POST', '/auth/logout', { refresh_token: refreshToken }, {
+      headers: { 'X-API-Version': '1' },
+    });
   }
 
   // Profile endpoints
   async listProfiles(filters = {}) {
     return this.request('GET', '/api/profiles', null, {
-      params: filters
+      params: filters,
     });
   }
 
@@ -68,13 +119,13 @@ class ApiClient {
 
   async searchProfiles(query, page = 1, limit = 10) {
     return this.request('GET', '/api/profiles/search', null, {
-      params: { q: query, page, limit }
+      params: { q: query, page, limit },
     });
   }
 
   async createProfile(name) {
     return this.request('POST', '/api/profiles', { name }, {
-      headers: { 'X-API-Version': '1' }
+      headers: { 'X-API-Version': '1' },
     });
   }
 
@@ -83,7 +134,7 @@ class ApiClient {
       method: 'GET',
       url: '/api/profiles/export',
       params: { format: 'csv', ...filters },
-      responseType: 'arraybuffer'
+      responseType: 'arraybuffer',
     });
   }
 }
