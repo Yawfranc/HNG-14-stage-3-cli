@@ -34,6 +34,19 @@ class OAuthHandler {
         if (parsedUrl.pathname === '/callback') {
           const { code } = parsedUrl.query;
 
+          // Optional debug: print the incoming callback query to help diagnose PKCE/session issues.
+          // Enable by setting INSIGHTA_DEBUG=1 or passing --debug on the CLI process.
+          const debug = process.env.INSIGHTA_DEBUG === '1' || process.argv.includes('--debug');
+          if (debug) {
+            try {
+              console.log('\n[insighta debug] Received OAuth callback:');
+              console.log('  path:', parsedUrl.pathname);
+              console.log('  query:', JSON.stringify(parsedUrl.query, null, 2));
+            } catch (e) {
+              // ignore logging failures
+            }
+          }
+
           if (!code) {
             res.writeHead(400, { 'Content-Type': 'text/html' });
             res.end(

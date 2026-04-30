@@ -29,9 +29,27 @@ async function login() {
     // Build the GitHub OAuth URL with PKCE
     const authUrl = apiClient.getGithubAuthUrl('http://localhost:8080/callback', codeChallenge);
 
-    // Open browser
+    // Open browser (also print the URL so the user can open it manually in the same browser/profile)
     spinner.text = 'Opening GitHub login in your browser...';
-    await open(authUrl);
+    console.log('\nIf your browser did not open or you have multiple profiles, open this URL in the browser where you want to complete authentication:\n');
+    console.log(authUrl + '\n');
+
+    const noOpen = process.env.INSIGHTA_NO_OPEN === '1' || process.argv.includes('--no-open');
+    const debug = process.env.INSIGHTA_DEBUG === '1' || process.argv.includes('--debug');
+
+    if (noOpen) {
+      spinner.info('Not opening the browser automatically (INSIGHTA_NO_OPEN or --no-open). Open the URL above in your browser to continue.');
+    } else {
+      try {
+        await open(authUrl);
+      } catch (err) {
+        // If open fails (some environments), fall back to instructing the user to open the URL manually
+        spinner.warn('Failed to automatically open the browser. Please open the URL above manually.');
+      }
+    }
+    if (debug) {
+      console.log('[insighta debug] Callback server will wait for the redirect on http://localhost:8080/callback');
+    }
     spinner.text = 'Waiting for GitHub authentication (check your browser)...';
 
     // Wait for the callback
