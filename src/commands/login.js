@@ -71,7 +71,7 @@ async function login() {
       refresh_token: response.refresh_token,
       user: response.user,
       access_token_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-      refresh_token_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      refresh_token_expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     });
 
     spinner.succeed(formatSuccess('Logged in as @' + response.user.username));

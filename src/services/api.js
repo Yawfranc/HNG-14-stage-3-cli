@@ -25,8 +25,9 @@ class ApiClient {
               throw new Error('No refresh token');
             }
 
-            const response = await axios.post(`${this.baseURL}/auth/refresh`, {
+            const response = await axios.post(`${this.baseURL}/api/v1/auth/refresh`, {
               refresh_token: credentials.refresh_token,
+              client_type: 'cli',
             }, {
               headers: { 'Content-Type': 'application/json' },
             });
@@ -79,52 +80,61 @@ class ApiClient {
 
   // Auth endpoints
   getGithubAuthUrl(redirectUri = '', codeChallenge = '') {
-    let url = `${this.baseURL}/auth/github`;
-    const params = [];
-    if (redirectUri) params.push(`redirect_uri=${encodeURIComponent(redirectUri)}`);
+    let url = `${this.baseURL}/api/v1/auth/github`;
+    const params = [`clientType=cli`];
+    if (redirectUri) params.push(`redirectUri=${encodeURIComponent(redirectUri)}`);
     if (codeChallenge) params.push(`codeChallenge=${encodeURIComponent(codeChallenge)}`);
-    if (params.length > 0) url += '?' + params.join('&');
+    url += '?' + params.join('&');
     return url;
   }
 
   async exchangeToken(code, codeVerifier) {
-    return this.request('POST', '/auth/token', {
+    return this.request('POST', '/api/v1/auth/token', {
       code,
       code_verifier: codeVerifier,
+      client_type: 'cli',
     }, {
       headers: { 'X-API-Version': '1' },
     });
   }
 
   async refreshToken(refreshToken) {
-    return this.request('POST', '/auth/refresh', { refresh_token: refreshToken });
+    return this.request('POST', '/api/v1/auth/refresh', {
+      refresh_token: refreshToken,
+      client_type: 'cli',
+    }, {
+      headers: { 'X-API-Version': '1' },
+    });
   }
 
   async logout(refreshToken) {
-    return this.request('POST', '/auth/logout', { refresh_token: refreshToken }, {
+    return this.request('POST', '/api/v1/auth/logout', {
+      refresh_token: refreshToken,
+      client_type: 'cli',
+    }, {
       headers: { 'X-API-Version': '1' },
     });
   }
 
   // Profile endpoints
   async listProfiles(filters = {}) {
-    return this.request('GET', '/api/profiles', null, {
+    return this.request('GET', '/api/v1/profiles', null, {
       params: filters,
     });
   }
 
   async getProfile(id) {
-    return this.request('GET', `/api/profiles/${id}`);
+    return this.request('GET', `/api/v1/profiles/${id}`);
   }
 
   async searchProfiles(query, page = 1, limit = 10) {
-    return this.request('GET', '/api/profiles/search', null, {
+    return this.request('GET', '/api/v1/profiles/search', null, {
       params: { q: query, page, limit },
     });
   }
 
   async createProfile(name) {
-    return this.request('POST', '/api/profiles', { name }, {
+    return this.request('POST', '/api/v1/profiles', { name }, {
       headers: { 'X-API-Version': '1' },
     });
   }
@@ -132,7 +142,7 @@ class ApiClient {
   async exportProfiles(filters = {}) {
     return this.client({
       method: 'GET',
-      url: '/api/profiles/export',
+      url: '/api/v1/profiles/export',
       params: { format: 'csv', ...filters },
       responseType: 'arraybuffer',
     });
